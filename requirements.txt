@@ -1,0 +1,10 @@
+prefect
+black
+pylint
+bandit
+pytest
+joblib
+numpy
+pandas
+scikit-learn
+xgboost
