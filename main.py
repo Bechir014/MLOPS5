@@ -1,3 +1,4 @@
+
 """Interface applicative et ligne de commande du projet Machine Learning."""
 
 from __future__ import annotations
@@ -7,12 +8,15 @@ import json
 from pathlib import Path
 from typing import Any
 
+import mlflow
+import mlflow.sklearn
 import pandas as pd
 
 from model_pipeline import (
     DEFAULT_DATA_PATH,
     DEFAULT_MODEL_PATH,
     DEFAULT_PREPARED_PATH,
+    MODEL_PARAMETERS,
     ModelArtifact,
     PreparedData,
     evaluate_model,
@@ -26,6 +30,19 @@ from model_pipeline import (
     save_prepared_data,
     train_model,
 )
+
+PROJECT_DIR = Path(__file__).resolve().parent
+MLFLOW_DATABASE = PROJECT_DIR / "mlflow.db"
+MLFLOW_TRACKING_URI = f"sqlite:///{MLFLOW_DATABASE.as_posix()}"
+MLFLOW_EXPERIMENT = "Adult_Census_Classification"
+
+
+
+def configure_mlflow() -> None:
+    """Configurer le suivi des expériences MLflow."""
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+    mlflow.set_experiment(MLFLOW_EXPERIMENT)
+
 
 
 def prepare(
@@ -88,12 +105,65 @@ def predict_records(
     return predictions
 
 
-def run_training(data_path: Path | str = DEFAULT_DATA_PATH) -> dict[str, float]:
-    """Exécuter localement préparation, entraînement, sauvegarde et évaluation."""
-    prepared = prepare(data_path)
-    model = train(prepared)
-    save(model)
-    return evaluate(model, prepared)
+
+def log_mlflow_results(
+    model: ModelArtifact,
+    prepared: PreparedData,
+    metrics: dict[str, float],
+) -> None:
+    """Enregistrer les paramètres, métriques et modèle dans MLflow."""
+
+    mlflow.log_params(MODEL_PARAMETERS)
+
+    mlflow.log_param("model_type", "XGBClassifier")
+    mlflow.log_param("train_size", len(prepared.y_train))
+    mlflow.log_param("test_size", len(prepared.y_test))
+    mlflow.log_param(
+        "number_of_classes",
+        len(model.label_encoder.classes_),
+    )
+
+    mlflow.log_metrics(metrics)
+
+    mlflow.log_dict(
+        model_summary(model),
+        "model_metadata.json",
+    )
+
+    mlflow.sklearn.log_model(
+        sk_model=model.pipeline,
+        name="occupation_model",
+        skops_trusted_types=[
+            "xgboost.core.Booster",
+            "xgboost.sklearn.XGBClassifier",
+        ],
+    )
+
+
+
+def run_training(
+    data_path: Path | str = DEFAULT_DATA_PATH,
+) -> dict[str, float]:
+    """Exécuter préparation, entraînement, sauvegarde et suivi MLflow."""
+
+    configure_mlflow()
+
+    with mlflow.start_run(run_name="XGBoost_Training"):
+
+        prepared = prepare(data_path)
+
+        model = train(prepared)
+
+        save(model)
+
+        metrics = evaluate(model, prepared)
+
+        log_mlflow_results(model, prepared, metrics)
+
+        print("Résultats enregistrés dans MLflow.")
+        print(f"Run ID : {mlflow.active_run().info.run_id}")
+
+        return metrics
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -117,17 +187,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     """Exécuter l'action demandée en ligne de commande."""
     arguments = build_parser().parse_args()
+
     if arguments.prepare:
         prepare(arguments.data)
+
     elif arguments.train:
         model = train()
         save(model)
+
     elif arguments.load:
         load()
+
     elif arguments.evaluate:
         evaluate()
+
     elif arguments.all:
         run_training(arguments.data)
+
     elif arguments.predict:
         records = json.loads(arguments.predict)
         if not isinstance(records, list):
