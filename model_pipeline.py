@@ -261,7 +261,7 @@ def evaluate_model(
 
 def predict(model: ModelArtifact, records: pd.DataFrame) -> list[str]:
     """Prédire les familles professionnelles de nouveaux profils."""
-    features = build_features(records)
+    features = build_features(pd.DataFrame(records))
     features = features.reindex(columns=model.feature_names)
     encoded = model.pipeline.predict(features)
     return model.label_encoder.inverse_transform(encoded).tolist()

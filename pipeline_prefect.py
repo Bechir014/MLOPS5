@@ -105,6 +105,23 @@ def evaluate_model_task(
     return evaluate(model, prepared_data)
 
 
+@task(name="start-api")
+def start_api_task(host: str = "0.0.0.0", port: int = 8000) -> None:  # nosec B104
+    """Démarrer le serveur FastAPI avec Uvicorn."""
+    run_command(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app:app",
+            "--host",
+            host,
+            "--port",
+            str(port),
+        ]
+    )
+
+
 @flow(name="code", log_prints=True)
 def flow_code() -> None:
     """Installer les dépendances et contrôler la qualité du code."""
@@ -130,6 +147,12 @@ def flow_evaluate() -> None:
     evaluate_model_task(model)
 
 
+@flow(name="api", log_prints=True)
+def flow_api() -> None:
+    """Lancer l'API FastAPI sur le port 8000."""
+    start_api_task()
+
+
 @flow(name="all", log_prints=True)
 def flow_all() -> None:
     """Exécuter les contrôles de code puis le pipeline ML complet."""
@@ -150,6 +173,7 @@ FLOWS = {
     "entrainement": flow_train,
     "evaluate": flow_evaluate,
     "code": flow_code,
+    "api": flow_api,
 }
 
 

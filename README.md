@@ -25,6 +25,37 @@ python pipeline_prefect.py --flow evaluate
 
 # Pipeline complet
 python pipeline_prefect.py --flow all
+
+# Démarrer l'API FastAPI avec Prefect
+python pipeline_prefect.py --flow api
+```
+
+## Atelier 4 — API FastAPI
+
+Le service est défini dans [app.py](app.py). Il charge le modèle sauvegardé
+`artifacts/occupation_model.joblib` et expose :
+
+- `GET /health` : état de l'API et du modèle ;
+- `POST /predict` : prédiction d'une famille professionnelle ;
+- `GET /docs` : documentation Swagger interactive.
+
+Pour démarrer directement l'API pendant le développement :
+
+```powershell
+python -m uvicorn app:app --reload --host 0.0.0.0 --port 8000
+```
+
+Exemple de requête :
+
+```powershell
+$body = @{
+  age = 39; workclass = "State-gov"; fnlwgt = 77516; education = "Bachelors"
+  "education-num" = 13; "marital-status" = "Never-married"
+  relationship = "Not-in-family"; race = "White"; sex = "Male"
+  "capital-gain" = 2174; "capital-loss" = 0; "hours-per-week" = 40
+  "native-country" = "United-States"; income = "<=50K"
+} | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8000/predict -Method Post -ContentType "application/json" -Body $body
 ```
 
 ## Interface Prefect
