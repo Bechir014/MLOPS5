@@ -1,3 +1,4 @@
+
 """Fonctions du pipeline de classification des profils professionnels."""
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
@@ -22,6 +24,9 @@ DEFAULT_DATA_PATH = PROJECT_DIR / "data" / "adult.data"
 DEFAULT_ARTIFACT_DIR = PROJECT_DIR / "artifacts"
 DEFAULT_PREPARED_PATH = DEFAULT_ARTIFACT_DIR / "prepared_data.joblib"
 DEFAULT_MODEL_PATH = DEFAULT_ARTIFACT_DIR / "occupation_model.joblib"
+RANDOM_FOREST_MODEL_PATH = (
+    DEFAULT_ARTIFACT_DIR / "occupation_model_random_forest.joblib"
+)
 
 COLUMNS = [
     "age",
@@ -68,6 +73,15 @@ MODEL_PARAMETERS = {
     "colsample_bytree": 1.0,
 }
 
+RANDOM_FOREST_PARAMETERS = {
+    "n_estimators": 200,
+    "max_depth": 15,
+    "min_samples_split": 5,
+    "random_state": 42,
+    "n_jobs": -1,
+    "class_weight": "balanced",
+}
+
 
 @dataclass
 class PreparedData:
@@ -105,7 +119,7 @@ def load_data(data_path: Path | str = DEFAULT_DATA_PATH) -> pd.DataFrame:
 
 
 def build_features(dataframe: pd.DataFrame) -> pd.DataFrame:
-    """Construire les variables utilisées par le modèle du notebook."""
+    """Construire les variables utilisées par le modèle."""
     features = dataframe.drop(
         columns=["occupation", "fnlwgt", "education"], errors="ignore"
     ).copy()
@@ -137,6 +151,7 @@ def prepare_data(
     """Nettoyer les données, construire les variables et créer le split."""
     dataframe = load_data(data_path)
     target = dataframe["occupation"].map(OCCUPATION_GROUPS)
+
     if target.isna().any():
         unknown = sorted(dataframe.loc[target.isna(), "occupation"].unique())
         raise ValueError(f"Professions sans regroupement : {unknown}")
@@ -144,6 +159,7 @@ def prepare_data(
     features = build_features(dataframe)
     label_encoder = LabelEncoder()
     encoded_target = label_encoder.fit_transform(target)
+
     x_train, x_test, y_train, y_test = train_test_split(
         features,
         encoded_target,
@@ -151,6 +167,7 @@ def prepare_data(
         random_state=random_state,
         stratify=encoded_target,
     )
+
     return PreparedData(x_train, x_test, y_train, y_test, label_encoder)
 
 
@@ -181,6 +198,7 @@ def build_preprocessor(features: pd.DataFrame) -> ColumnTransformer:
     """Créer l'encodage des variables numériques et catégorielles."""
     categorical = features.select_dtypes(include="object").columns.tolist()
     numerical = features.select_dtypes(include="number").columns.tolist()
+
     return ColumnTransformer(
         [
             ("categorical", OneHotEncoder(handle_unknown="ignore"), categorical),
@@ -190,7 +208,7 @@ def build_preprocessor(features: pd.DataFrame) -> ColumnTransformer:
 
 
 def train_model(prepared_data: PreparedData) -> ModelArtifact:
-    """Entraîner le XGBoost réglé et équilibré issu du notebook."""
+    """Entraîner le modèle XGBoost équilibré."""
     classifier = XGBClassifier(
         objective="multi:softprob",
         eval_metric="mlogloss",
@@ -198,18 +216,42 @@ def train_model(prepared_data: PreparedData) -> ModelArtifact:
         n_jobs=-1,
         **MODEL_PARAMETERS,
     )
+
     pipeline = Pipeline(
         [
             ("preprocessor", build_preprocessor(prepared_data.x_train)),
             ("classifier", classifier),
         ]
     )
+
     sample_weights = compute_sample_weight("balanced", prepared_data.y_train)
+
     pipeline.fit(
         prepared_data.x_train,
         prepared_data.y_train,
         classifier__sample_weight=sample_weights,
     )
+
+    return ModelArtifact(
+        pipeline=pipeline,
+        label_encoder=prepared_data.label_encoder,
+        feature_names=prepared_data.x_train.columns.tolist(),
+    )
+
+
+def train_random_forest(prepared_data: PreparedData) -> ModelArtifact:
+    """Entraîner le modèle Random Forest équilibré."""
+    classifier = RandomForestClassifier(**RANDOM_FOREST_PARAMETERS)
+
+    pipeline = Pipeline(
+        [
+            ("preprocessor", build_preprocessor(prepared_data.x_train)),
+            ("classifier", classifier),
+        ]
+    )
+
+    pipeline.fit(prepared_data.x_train, prepared_data.y_train)
+
     return ModelArtifact(
         pipeline=pipeline,
         label_encoder=prepared_data.label_encoder,
@@ -238,15 +280,22 @@ def load_model(input_path: Path | str = DEFAULT_MODEL_PATH) -> ModelArtifact:
     return joblib.load(path)
 
 
-def calculate_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
-    """Calculer les métriques multiclasse utilisées dans le notebook."""
+def calculate_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+) -> dict[str, float]:
+    """Calculer les métriques multiclasse."""
     return {
         "accuracy": accuracy_score(y_true, y_pred),
         "precision_macro": precision_score(
             y_true, y_pred, average="macro", zero_division=0
         ),
-        "recall_macro": recall_score(y_true, y_pred, average="macro", zero_division=0),
-        "f1_macro": f1_score(y_true, y_pred, average="macro", zero_division=0),
+        "recall_macro": recall_score(
+            y_true, y_pred, average="macro", zero_division=0
+        ),
+        "f1_macro": f1_score(
+            y_true, y_pred, average="macro", zero_division=0
+        ),
     }
 
 
@@ -254,7 +303,7 @@ def evaluate_model(
     model: ModelArtifact,
     prepared_data: PreparedData,
 ) -> dict[str, float]:
-    """Évaluer le modèle sur le jeu de test préparé."""
+    """Évaluer le modèle sur le jeu de test."""
     predictions = model.pipeline.predict(prepared_data.x_test)
     return calculate_metrics(prepared_data.y_test, predictions)
 
@@ -277,5 +326,4 @@ def model_summary(model: ModelArtifact) -> dict[str, Any]:
     return {
         "classes": model.label_encoder.classes_.tolist(),
         "features": model.feature_names,
-        "parameters": MODEL_PARAMETERS,
     }

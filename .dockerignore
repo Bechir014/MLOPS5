@@ -1,0 +1,14 @@
+.git
+.venv
+__pycache__
+.pytest_cache
+prefect_home
+mlruns
+mlflow.db
+data
+!data/
+!data/adult.data
+tests
+artifacts/*
+!artifacts/occupation_model.joblib
+*.py[cod]

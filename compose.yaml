@@ -1,0 +1,78 @@
+services:
+  mlflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+    ports:
+      - "127.0.0.1:5001:5000"
+    volumes:
+      - mlflow-database:/mlflow
+      - mlflow-artifacts:/mlartifacts
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3).read()"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  trainer:
+    profiles:
+      - training
+    build:
+      context: .
+      dockerfile: Dockerfile.trainer
+    volumes:
+      - type: bind
+        source: ./main.py
+        target: /app/main.py
+        read_only: true
+      - type: bind
+        source: ./model_pipeline.py
+        target: /app/model_pipeline.py
+        read_only: true
+      - type: bind
+        source: ./data/adult.data
+        target: /app/data/adult.data
+        read_only: true
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_EXPERIMENT: Adult_Census_Classification
+    depends_on:
+      mlflow:
+        condition: service_healthy
+
+  api:
+    image: occupation-api:latest
+    pull_policy: never
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()"
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 30s
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  mlflow-database:
+  mlflow-artifacts:

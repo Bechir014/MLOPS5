@@ -33,6 +33,7 @@ from model_pipeline import (
 # pylint: enable=wrong-import-position
 
 PYTHON_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
+DOCKER_IMAGE = os.environ.get("DOCKER_IMAGE", "occupation-api:latest")
 
 
 def run_command(command: list[str]) -> None:
@@ -122,6 +123,39 @@ def start_api_task(host: str = "0.0.0.0", port: int = 8000) -> None:  # nosec B1
     )
 
 
+@task(name="build-docker-image")
+def build_docker_image() -> None:
+    """Construire l'image Docker de l'API FastAPI."""
+    run_command(["docker", "build", "--tag", DOCKER_IMAGE, "."])
+
+
+@task(name="run-docker-container")
+def run_docker_container() -> None:
+    """Démarrer l'API conteneurisée sur le port 8000."""
+    run_command(
+        [
+            "docker",
+            "run",
+            "--detach",
+            "--rm",
+            "--publish",
+            "8000:8000",
+            DOCKER_IMAGE,
+        ]
+    )
+
+
+@task(name="push-docker-image")
+def push_docker_image() -> None:
+    """Publier l'image sur Docker Hub après authentification."""
+    if "/" not in DOCKER_IMAGE.split(":", maxsplit=1)[0]:
+        raise ValueError(
+            "DOCKER_IMAGE doit inclure votre namespace Docker Hub, "
+            "par exemple utilisateur/image:latest."
+        )
+    run_command(["docker", "push", DOCKER_IMAGE])
+
+
 @flow(name="code", log_prints=True)
 def flow_code() -> None:
     """Installer les dépendances et contrôler la qualité du code."""
@@ -167,6 +201,32 @@ def flow_all() -> None:
     evaluate_model_task(model, prepared_data)
 
 
+@flow(name="docker-build", log_prints=True)
+def flow_docker_build() -> None:
+    """Construire l'image Docker de l'API."""
+    build_docker_image()
+
+
+@flow(name="docker-run", log_prints=True)
+def flow_docker_run() -> None:
+    """Démarrer l'API depuis l'image Docker locale."""
+    run_docker_container()
+
+
+@flow(name="docker-push", log_prints=True)
+def flow_docker_push() -> None:
+    """Publier l'image construite sur Docker Hub."""
+    push_docker_image()
+
+
+@flow(name="docker-cd", log_prints=True)
+def flow_docker_cd() -> None:
+    """Construire, publier et démarrer l'image de l'API."""
+    build_docker_image()
+    push_docker_image()
+    run_docker_container()
+
+
 FLOWS = {
     "all": flow_all,
     "train": flow_train,
@@ -174,6 +234,10 @@ FLOWS = {
     "evaluate": flow_evaluate,
     "code": flow_code,
     "api": flow_api,
+    "docker-build": flow_docker_build,
+    "docker-run": flow_docker_run,
+    "docker-push": flow_docker_push,
+    "docker-cd": flow_docker_cd,
 }
 
 
